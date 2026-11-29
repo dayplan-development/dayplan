@@ -4,7 +4,13 @@
 
 DayPlan is a server-rendered Flask application for managing personal daily tasks. It combines private demo accounts, task deadlines and priorities, practical filters, and live daily and weekly summaries in one small SQLite-backed project.
 
-## Status
+DayPlan is a Flask and SQLite task manager. Each signed-in user has a private task list with task creation, editing, completion, deletion, optional due dates and priorities, filters, and daily and weekly summaries. DayPlan uses `Asia/Kolkata` for calendar dates and counts overdue tasks separately from tasks due today.
+
+## Demo accounts
+
+After database initialization, sign in as `christiv`, `sanjay`, or `charu`. Each account starts with the demonstration password `12345678`. SQLite stores password hashes. The shared password is public, so use these accounts only for a local or access-restricted demo and keep real data out of them. Account creation is unavailable.
+
+Before upgrading an existing installation, stop the app and back up the SQLite database. Run `init-db` against that same database. The upgrade preserves existing tasks and assigns them to `christiv`. Running the command again preserves task ownership and existing passwords.
 
 DayPlan is an implemented academic demonstration application. The default branch is `main`. It is suitable for local setup and demonstration; a public production deployment has not been verified.
 
@@ -196,3 +202,19 @@ DayPlan intentionally does not include public registration, password reset, soci
 ---
 
 DayPlan is designed to keep the daily planning workflow understandable: sign in, manage only your own tasks, and review the work that is due or complete.
+| Path | Purpose |
+|---|---|
+| `app.py`, `config.py` | Flask entry point and configuration. |
+| `dayplan/` | App factory, routes, task services, validation, SQLite access, date handling, and summary calculations. |
+| `templates/` | Jinja templates for the dashboard, edit form, and summaries. |
+| `static/css/` | Application styles. |
+| `static/js/` | Calendar, flash dismissal, delete confirmation, and password visibility. |
+| `tests/` | Backend and Flask route tests. |
+| `docs/` | Project requirements, architecture, database schema, API contract, and team workflow. |
+| `.github/workflows/` | GitHub Actions test workflow. |
+
+## Deployment configuration
+
+The commands above are for local development. For a hosted deployment, use a production WSGI server with debug mode off, configure a separate `SECRET_KEY` through the host's secret settings, set `DATABASE_PATH` to a writable persistent location, and run `init-db` against that path before serving requests. Set `DAYPLAN_SESSION_COOKIE_SECURE=true` on HTTPS deployments. Session cookies are HttpOnly and SameSite=Lax and expire after eight hours. Task-changing forms, login, and logout require a CSRF token.
+
+Restrict access at the hosting layer for a remote demo. A public production launch requires replacing the known demo credentials, implementing login rate limiting, and verifying persistent storage and HTTPS. Render is optional and has not been verified.
