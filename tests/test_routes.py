@@ -194,6 +194,19 @@ def test_create_app_loads_database_path_from_environment(monkeypatch, tmp_path):
     assert create_app(AppTestingConfig).config["DATABASE_PATH"] == str(database_path)
 
 
+def test_create_app_prefers_postgres_database_url_over_local_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("SECRET_KEY", "dayplan-route-tests-only")
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "local.sqlite3"))
+    database_url = "postgresql://user:password@example.test/dayplan"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+
+    app = create_app(AppTestingConfig)
+
+    assert app.config["DATABASE_URL"] == database_url
+    with app.app_context():
+        assert dayplan._database_target() == database_url
+
+
 def test_create_app_does_not_create_database_file(monkeypatch, tmp_path):
     monkeypatch.setenv("SECRET_KEY", "dayplan-route-tests-only")
     database_path = tmp_path / "absent" / "dayplan.sqlite3"
@@ -308,6 +321,26 @@ def test_init_db_reports_unavailable_initializer(app, monkeypatch):
 
     assert result.exit_code == 1
     assert result.output == "Error: Database initialization is unavailable.\n"
+
+
+def test_create_user_command_prompts_for_a_password_without_resetting_existing_users(dashboard_app):
+    result = dashboard_app.test_cli_runner().invoke(
+        args=["create-user"],
+        input="release-user\nstrong-release-password\nstrong-release-password\n",
+    )
+
+    assert result.exit_code == 0
+    assert result.output.endswith("User created successfully.\n")
+    with dashboard_app.app_context():
+        user = database.find_user(get_db(), "release-user")
+    assert user is not None
+
+    duplicate = dashboard_app.test_cli_runner().invoke(
+        args=["create-user"],
+        input="release-user\nstrong-release-password\nstrong-release-password\n",
+    )
+    assert duplicate.exit_code == 1
+    assert "A user with that username already exists." in duplicate.output
 
 
 def test_dashboard_renders_empty_lists_and_create_form_with_default_context(dashboard_app, monkeypatch):

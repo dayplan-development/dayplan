@@ -7,7 +7,13 @@ from flask import (
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from config import DevelopmentConfig, resolve_database_path, resolve_secret_key, resolve_secure_cookie
+from config import (
+    DevelopmentConfig,
+    resolve_database_path,
+    resolve_database_url,
+    resolve_secret_key,
+    resolve_secure_cookie,
+)
 
 from . import database, task_service
 from .date_service import local_today
@@ -98,7 +104,7 @@ def _render_dashboard(filters, form_values, errors, *, filter_errors=None):
 
 def get_db():
     if "db" not in g:
-        g.db = database.get_connection(current_app.config["DATABASE_PATH"])
+        g.db = database.get_connection(_database_target())
     return g.db
 
 
@@ -106,6 +112,10 @@ def close_db(error=None):
     connection = g.pop("db", None)
     if connection is not None:
         database.close_connection(connection)
+
+
+def _database_target():
+    return current_app.config["DATABASE_URL"] or current_app.config["DATABASE_PATH"]
 
 
 def create_app(config_class=DevelopmentConfig):
@@ -119,6 +129,7 @@ def create_app(config_class=DevelopmentConfig):
     app.config.from_object(config_class)
     app.secret_key = resolve_secret_key(app.secret_key)
     app.config["SESSION_COOKIE_SECURE"] = resolve_secure_cookie(app.config["SESSION_COOKIE_SECURE"])
+    app.config["DATABASE_URL"] = resolve_database_url(app.config.get("DATABASE_URL"))
     app.config["DATABASE_PATH"] = resolve_database_path(
         app.config.get("DATABASE_PATH"), app.instance_path
     )
@@ -179,13 +190,27 @@ def create_app(config_class=DevelopmentConfig):
         if initializer is None:
             raise click.ClickException("Database initialization is unavailable.")
 
-        database_path = current_app.config["DATABASE_PATH"]
+        database_path = _database_target()
         try:
             initializer(database_path)
         except Exception as error:
             raise click.ClickException("Database initialization failed.") from error
 
         click.echo("Database initialized successfully.")
+
+    @app.cli.command("create-user")
+    @click.option("--username", prompt=True, help="Login name for the new user.")
+    @click.password_option(confirmation_prompt=True)
+    def create_user(username, password):
+        """Create one local or production user without exposing its password."""
+        try:
+            database.create_user(get_db(), username, password)
+        except database.UserAlreadyExists as error:
+            raise click.ClickException("A user with that username already exists.") from error
+        except ValueError as error:
+            raise click.ClickException(str(error)) from error
+
+        click.echo("User created successfully.")
 
     @app.get("/")
     def dashboard():
