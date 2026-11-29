@@ -1,148 +1,143 @@
 # DayPlan project specification
 
 **Daily Task and Reminder Manager**  
-Plan your day. Own your time.
+**Tagline:** Plan your day. Own your time.
 
-Shiv Nadar University Chennai · 25IT1833 – Open-Source Tools and Prompt Engineering · Exercises 9 and 10
+## 1. Purpose and implementation status
 
-**Status:** Approved Phase 2 requirements, with implementation status updated for Phase 3.2H. The assignment requirements come from the supplied brief.
+DayPlan is a Flask and SQLite application for recording personal tasks, identifying current deadlines, and reviewing daily and weekly progress. The final implemented version supports authenticated demonstration users and private task ownership in addition to task management, filtering, and reports.
 
-## 1. Overview and objectives
-
-DayPlan helps a user organize tasks, deadlines, and follow-up activities. The user should be able to record work, identify what needs attention today, spot missed deadlines, and review weekly progress.
-
-The project also demonstrates reusable Python functions and modules, input validation, exception handling, automated tests, structured prompting with verification, and collaboration by three contributors using GitHub.
-
-The current checkout implements the Flask dashboard and SQLite-backed task creation, viewing, editing, completion, and deletion with browser confirmation. Users can set due dates and priorities, combine status and priority filters, and distinguish overdue tasks from Pending tasks due today. The daily and weekly summaries use all saved tasks. Flask also provides a database initialization command, a health endpoint, and generic 404 and 500 responses.
-
-Pytest covers backend logic, persistence, and Flask routes with real templates. The repository includes a GitHub Actions test workflow. Live GitHub checks, protection settings, and release evidence still require verification. The local demo is the baseline. Render remains optional, and hosted deployment is unverified.
+The product is an academic, local-demonstration application. It is not represented as a verified public production deployment.
 
 ## 2. Scope
 
-| In scope | Out of scope for the baseline |
+### Implemented functionality
+
+- Three seeded demonstration accounts with login and POST-based logout.
+- Session-protected private task lists.
+- Create, list, edit, complete, and permanently delete tasks.
+- Optional due dates, Low/Medium/High priorities, and derived due-today and overdue states.
+- Combined status and priority dashboard filters.
+- Daily and Monday–Sunday weekly summaries for the authenticated user's tasks.
+- Server-rendered Jinja pages, responsive browser enhancements, CSRF checks, server-side validation, SQLite persistence, and pytest coverage.
+
+### Explicit exclusions
+
+- Public account registration, password reset, social login, profile editing, and account recovery.
+- Task sharing, roles, administrators, team workspaces, cloud synchronization, and external calendar integration.
+- Reopening completed tasks, recurring tasks, historical report navigation, and stored report snapshots.
+- Email, browser, or background reminder delivery; push notifications; and background scheduling.
+- Full-text search, native mobile applications, and SPA frameworks.
+
+## 3. Users, authentication, and privacy
+
+Database initialization seeds exactly these demonstration usernames when they do not already exist: `christiv`, `sanjay`, and `charu`. Their demonstration password is `12345678`.
+
+- The login form authenticates on the server using Werkzeug password-hash verification.
+- Password hashes, not plaintext passwords, are stored in the database.
+- Login failure uses the generic message **“Incorrect username or password. Please try again.”** and preserves the entered username without identifying whether the account exists.
+- A successful login creates a permanent Flask session containing the authenticated user's server-selected identity. Logout is a CSRF-protected POST request that clears the session.
+- Dashboard, task, and summary routes require authentication. Unauthenticated access redirects to the login route.
+- Each task belongs to one user. The server derives the owner from the session, not from submitted form data. Reads, edits, completion, deletion, filters, and reports are owner-scoped. A missing or non-owned task ID is handled as 404.
+- Public registration is unavailable. The interface may explain that account creation is not available and direct visitors to the demo accounts.
+
+The seed credentials are deliberately public for demonstration and must not be used for a public deployment.
+
+## 4. Task model and lifecycle
+
+| Field | Requirement |
 |---|---|
-| A browser-based task list with add, view, edit, delete, and mark-complete operations | Accounts, authentication, multiple users, or shared task lists |
-| Due dates, Low/Medium/High priorities, and automatic in-app overdue indicators | Browser notifications, email reminders, background scheduling, or recurring reminders |
-| Status and priority filters, plus daily and weekly summaries | Cloud synchronization, external calendars, and integrations |
-| Flask, Jinja, HTML/CSS, SQLite, pytest, GitHub collaboration and Actions, and a demo | Advanced analytics, a SPA, and native mobile apps |
+| ID | System-assigned, stable integer identifier. |
+| Owner | System-assigned authenticated user; never accepted from the browser. |
+| Title | Required plain text, trimmed to 1–100 characters. Null characters are rejected. |
+| Description | Optional plain text, trimmed to at most 500 characters. Blank text becomes absent; null characters are rejected. |
+| Due date | Optional ISO calendar date in `YYYY-MM-DD` form. It must be a real date; past dates are allowed. |
+| Priority | `Low`, `Medium`, or `High`. A create request that omits priority defaults to `Medium`; an edit requires a valid priority. |
+| Status | `Pending` or `Completed`, controlled by server-side task actions. |
+| Completion date | Empty for Pending tasks. The project-local date is recorded once when a task is first completed. |
+| Timestamps | Creation and update timestamps are stored as UTC text values. |
 
-The app has one task list. GitHub collaboration applies to the development team. Text search, reopening completed tasks, and historical report navigation are outside the initial implementation.
+### Lifecycle rules
 
-## 3. Task fields
+1. A valid create action produces a Pending task with no completion date.
+2. Editing changes only title, description, due date, and priority. It preserves identity, owner, status, and completion date.
+3. A normalized edit with no actual value changes is a no-op and does not change `updated_at`.
+4. Completing a Pending task sets it to Completed and records the configured local date. Repeating completion leaves `completed_on` and `updated_at` unchanged.
+5. Completed tasks may be edited but cannot be reopened in this version.
+6. Delete permanently removes an owned task after the browser's confirmation flow. The server still validates ownership and does not trust the confirmation UI.
 
-| Field | Expected behavior |
+## 5. Date, time, and status rules
+
+- The project timezone is **`Asia/Kolkata`**. Each request resolves one local calendar date for its date-based logic.
+- `due_date` and `completed_on` are date-only values in `YYYY-MM-DD`; they do not carry a time or offset.
+- `created_at` and `updated_at` are UTC timestamps in `YYYY-MM-DDTHH:MM:SSZ` form.
+- A task is **overdue** only when it is Pending, has a due date, and that date is before the current project-local date.
+- A task is **due today** when it is Pending and its due date equals the current project-local date.
+- Completed tasks are never overdue. A completed task due today remains part of the daily due total but is not part of the actionable due-today list.
+- The reporting week begins Monday and ends Sunday, inclusive, including weeks that cross a month or year boundary.
+
+## 6. Filters and reports
+
+### Dashboard filters
+
+The dashboard supports these values:
+
+| Filter | Values |
 |---|---|
-| ID | Stable, unique, system-assigned identifier. An edit preserves the ID. |
-| Title | Required plain text, 1–100 characters after trimming. Separate tasks may share a title. |
-| Description | Optional plain text up to 500 characters after trimming. A blank description is treated as absent. |
-| Due date | Calendar date with no time of day. The date is optional and valid past dates are accepted. Store and validate dates in ISO form (`YYYY-MM-DD`). |
-| Priority | One of Low, Medium, or High. The create default is Medium. |
-| Status | System-controlled. Starts as Pending and changes to Completed through the complete action. |
-| Completion date | Set by the application to the project-local date when a Pending task is completed. Pending tasks have no completion date. An edit or repeated completion request preserves the original completion date. This supports the daily completed-today count. |
+| Status | `All`, `Pending`, `Completed`, `Overdue` |
+| Priority | `All`, `Low`, `Medium`, `High` |
 
-## 4. Lifecycle, priorities, and dates
-
-### Task lifecycle
-
-- **Pending** means the task is unfinished. A task can remain pending whether its due date is past, today, in the future, or absent.
-- **Completed** means the user marked the task done. A completed task stays completed when its title, description, date, or priority is edited.
-- **Overdue** is a derived label for a Pending task whose due date is strictly earlier than today. Compute it when displaying or summarizing tasks so it updates as the date changes.
-- **Due today** means the due date equals today. The dashboard's actionable “Due today” view includes Pending tasks only. The daily summary includes both Pending and Completed tasks with that due date.
-- Both Pending and Completed tasks may be deleted. Ask for confirmation before permanently removing the task. Reopening is outside the initial implementation.
-
-### Priority
-
-| Priority | Meaning |
-|---|---|
-| Low | Can wait behind more important work. |
-| Medium | Normal importance. |
-| High | Should receive attention first when the user decides what to work on. |
-
-Priority is independent of due date and status. It does not change how overdue is calculated.
-
-### Date rules
-
-- Calculate “today” using one configured project timezone for the dashboard and both summaries. Use `Asia/Kolkata` with Python's `ZoneInfo` and the required `tzdata` dependency.
-- A Pending task with a past due date is overdue. A Pending task due today remains due today until the next local calendar day. Future tasks and undated tasks are never overdue. Completed tasks are never flagged overdue, even if finished after their deadline.
-- Use the same local date for every date calculation within a request. Tests must supply a known date so their results stay stable across midnight and across machines.
-
-## 5. Daily and weekly summaries
-
-Both reports use all saved tasks. Dashboard filters affect the task list and its actionable due-today view. They do not change the reports.
+When both are selected, a task must match both. `Pending` includes overdue tasks; `Overdue` is the derived status defined above. Invalid, blank, or repeated query values produce a 400 response and do not access the database on the invalid-filter path. Filters are preserved across valid task-action redirects and form re-renders.
 
 ### Daily summary
 
-| Measure | Definition for local date D |
-|---|---|
-| Due today | All retained tasks with due date D. Show the total and its Pending and Completed counts. |
-| Overdue | All retained Pending tasks with due dates before D. This count is separate from “Due today.” |
-| Completed today | All retained tasks whose recorded completion date is D, regardless of due date. This activity count can overlap with “Due today.” |
+For the authenticated user's tasks and local date **D**, DayPlan reports:
 
-Example for 21 November. A Pending task due on 20 November contributes to overdue. A Pending task due on 21 November contributes to due today. A task completed on 21 November with a due date of 20 November contributes to completed today. Show zero for each empty measure.
+- `due_total`: all tasks whose due date is D;
+- `due_pending` and `due_completed`: the two status subsets of that due total;
+- `overdue`: all Pending tasks with a due date before D; and
+- `completed_today`: all tasks whose completion date is D, regardless of their due date.
 
 ### Weekly summary
 
-- Use the current local calendar week, **Monday through Sunday inclusive**. Find the Monday of the week containing today's local date. Sunday is six days later. Show both dates in the UI. This is a calendar week, including when it crosses a month or year boundary.
-- Count all retained tasks with a due date in that week. Group them as Pending or Completed using their current status. Count overdue tasks in that week as a subset of Pending.
-- **Completion rate = (Completed tasks due in the week ÷ all tasks due in the week) × 100.** A task counts as completed for the rate if it is currently Completed and due in the week, even if it was finished before Monday. A task completed in the week with a due date outside the week does not enter this calculation.
-- For zero tasks due, show **“No tasks due”** in place of a percentage. Otherwise, display one decimal place. For example, two completed tasks out of three due gives **66.7%**.
-- Undated tasks are excluded from due-date counts. Summaries reflect the current saved tasks. Edits and deletions may change the totals. Historical snapshots and previous-week navigation are outside the initial implementation.
+For the authenticated user's current Monday–Sunday week, DayPlan reports the total, Pending, and Completed tasks with due dates inside that inclusive range, plus the overdue subset among those weekly due tasks. Undated tasks and tasks due outside the week are excluded from weekly due-date counts.
 
-## 6. Functional requirements and acceptance criteria
+`completion_rate = completed tasks due in the week / all tasks due in the week × 100`.
 
-| ID | Feature and expected behavior | Acceptance criteria |
-|---|---|---|
-| FR-01 | Add a task using validated fields. | A valid submission creates one Pending task with a generated ID. It appears in the task list and survives an app restart. Invalid input creates no task. |
-| FR-02 | View saved tasks with title, due date if present, priority, and status. Show details where available. | The list shows accurate saved values, including an empty state when there are no tasks. An overdue label is visible without relying on color alone. |
-| FR-03 | Edit a task's title, description, due date, and priority. | Valid edits persist on the same ID. Invalid edits preserve saved values. Editing a Completed task preserves its status and completion date. An identical edit leaves all values, including `updated_at`, unchanged. |
-| FR-04 | Mark a Pending task Completed. | The resulting task is shown as Completed and is excluded from overdue counts. Repeating the action creates no duplicate and leaves the completion date unchanged. |
-| FR-05 | Permanently delete a task after confirmation. | Cancelling confirmation leaves the task unchanged. Confirming removes the correct task from the list and from live summaries. An unknown ID is handled cleanly. |
-| FR-06 | Distinguish past, today, future, and absent due dates. | With a fixed local date, only a Pending task with a past due date is overdue. A Pending task due today appears in the actionable due-today view. A completed task with a past due date is never shown as overdue. |
-| FR-07 | Filter by status and priority. Choices are All, Pending, Completed, or Overdue for status and All, Low, Medium, or High for priority. | Pending includes overdue tasks. Overdue shows only overdue tasks. With both filters selected, a task must match both. Clearing filters restores the full list. A redirect after a task action preserves both active filters, even when the task leaves the filtered view. No matches show an empty result message. |
-| FR-08 | Show the daily summary defined in Section 5. | Count a Completed task due today in the due total while keeping it out of the actionable list. Count overdue and completed-today tasks separately. An empty list produces zeroes. |
-| FR-09 | Show the weekly summary defined in Section 5. | Monday and Sunday due dates are included, adjacent dates are excluded, and a week that crosses a year boundary is calculated correctly. Two out of three displays 66.7%. A week with no due tasks shows “No tasks due,” including when all tasks fall outside the week. A week with due tasks and no completions shows 0.0%. Both reports stay the same when dashboard filters change. |
-| FR-10 | Validate all create and edit submissions on the server. | Invalid fields receive clear feedback, submitted values can be corrected, and no invalid record or partial edit is saved. |
-| FR-11 | Handle missing records and unexpected failures. | Missing IDs produce a user-friendly 404. A simulated unexpected save failure leaves stored data consistent, logs the cause, and returns a generic error. |
+If no tasks are due in the week, the rate is absent and the interface displays **“No tasks due.”** If tasks are due but none are Completed, it displays `0.0%`. Dashboard filters do not alter either report; they are navigation state only.
 
-## 7. Input validation and exception handling
+## 7. Validation, HTTP behavior, and error handling
 
-### Input validation
+- Server-side validation applies to every create and edit submission. It rejects missing or overlong text, null characters, invalid priorities, repeated form fields, malformed dates, and impossible dates.
+- Invalid create or edit data returns HTTP 400 with field-specific errors and preserved entered values, including malformed typed dates.
+- Valid state-changing actions use POST and redirect with HTTP 303 after success. Successful and informational outcomes are surfaced through flash messages.
+- Login, logout, creation, editing, completion, and deletion POST requests require a per-session CSRF token. Missing, duplicate, or incorrect tokens return HTTP 400.
+- Missing, invalid, or non-owned task IDs return HTTP 404. Unexpected failures reach the generic HTTP 500 response without exposing storage details.
+- SQL uses bound parameters. Database transactions commit successful writes and roll back failures.
 
-- Trim title and description. Reject a missing, whitespace-only, or overlong title and an overlong description. Apply the same limits on create and edit.
-- Check the priority server-side against Low, Medium, and High. Reject values outside the allowed set. Use Medium for an omitted create priority. On edit, require a valid submitted priority.
-- Parse the complete date value and reject impossible dates such as `2026-02-30` and malformed values. Treat a blank date as absent.
-- Use application-controlled IDs, statuses, and completion dates. Accept a state change through a dedicated action. Reject unknown filter values with clear feedback. Parse navigation filters from the URL and task values from the form body.
-- Preserve user-entered form values on validation failures. Browser validation may give immediate feedback. The server enforces the rules for every submission.
+## 8. Technical constraints
 
-### Exception handling
+- Python 3.13, Flask, SQLite, Jinja templates, HTML/CSS, vanilla JavaScript, pytest, and `tzdata` are the implemented stack.
+- Flask uses an application factory. HTTP behavior stays in routes; validation, task rules, dates, analytics, and SQL live in their corresponding modules.
+- The Flask `SECRET_KEY` must be supplied as a nonblank environment value or explicit application configuration. `DATABASE_PATH` may be configured; otherwise the app uses `instance/dayplan.sqlite3`.
+- The application is server-rendered. JavaScript enhances the calendar picker, delete confirmation, profile menu, password visibility, and notices, but core form input and authorization remain server-side.
+- The application uses SQLite and is intended for a local demonstration unless hosting supplies a verified persistent writable database location.
 
-- Handle expected input errors separately from missing records and unexpected failures. Unknown task IDs return 404. Use HTTP 400 with HTML feedback for invalid submissions or filter values.
-- For an unexpected storage error, roll back an incomplete write and preserve saved data. Log useful technical details server-side and show a generic 500 error to the user. Keep SQL details, tracebacks, and private configuration out of the response.
-- Use parameterized SQLite queries and escape user-entered text when rendering HTML. Use POST for actions that change data. Use the `SECRET_KEY` environment variable in development, testing, and deployment before enabling task routes with flash messages. Keep real secrets out of source control. Review access and form protection if hosting is selected.
+## 9. Acceptance criteria
 
-## 8. Non-functional and architecture requirements
+| ID | Acceptance criterion |
+|---|---|
+| AC-01 | Each seeded demo account can log in with the documented demonstration password; invalid credentials receive the same generic failure message. |
+| AC-02 | An unauthenticated visitor is redirected from dashboard, task, and summary routes to login. Logout is POST-only and CSRF-protected. |
+| AC-03 | A valid task is created for the signed-in user only; a submitted `user_id` cannot assign it to another account. |
+| AC-04 | Create and edit enforce title, description, priority, and real-date rules; invalid submissions save nothing and preserve entered form values. |
+| AC-05 | A user can read, edit, complete, and delete only their own tasks. Direct use of another user's ID returns 404. |
+| AC-06 | Completing a task records one local completion date; a repeated completion changes neither completion date nor update timestamp. |
+| AC-07 | Only Pending tasks with past due dates are overdue. Pending tasks due today are not overdue; Completed and undated tasks are never overdue. |
+| AC-08 | Status and priority filters work independently and together and survive task-action redirects. |
+| AC-09 | Daily and weekly values follow the definitions in Section 6, are owner-scoped, and do not change when dashboard filters change. |
+| AC-10 | Initialization is repeatable: it creates missing schema/demo users without resetting existing user password hashes or task data, and migrates legacy tasks to `christiv` without dropping their records. |
 
-- Use Python 3.13, Flask, SQLite, and server-rendered Jinja templates with HTML and CSS. JavaScript can enhance interactions where needed.
-- Preserve the Flask app factory. Keep HTTP handling in Flask, reusable task and validation logic in Python modules, and SQL in the persistence layer. Use one place for date and reporting calculations so routes and summaries share the same rules.
-- Organize work by role. The team lead owns Flask integration, settings, routes, route tests, CI, and documentation. Frontend owns Jinja, HTML, CSS, JavaScript, and presentation. Backend owns SQLite, task services, validation, date rules, and core-logic tests. Agree on the function inputs, returned fields, and errors before integrating.
-- Make forms and filters usable by keyboard. Give inputs visible labels and provide readable feedback at desktop and mobile widths. Use text for priority and status alongside any color.
-- Store settings and runtime data separately from source code. Keep credentials and the working database out of Git. Use isolated test settings and data so tests leave a developer's task list untouched.
+## 10. Non-goals and deployment limitations
 
-## 9. Testing and collaboration requirements
-
-- Use pytest for task operations, reusable validation, date and summary calculations, and data processing. Cover ordinary cases, blank and invalid inputs, exact length boundaries, impossible dates, leap dates, daily rollover, week boundaries, empty data, and zero-denominator calculations. Test due yesterday, today, and tomorrow, the transition at local midnight, and old deadlines on Completed tasks. Test completed tasks due today in the daily total, an empty week with records outside it, and an identical edit that preserves `updated_at`.
-- Test database operations against isolated temporary data. Include persistence across reconnection, missing IDs, and failed writes. Test HTTP routes with Flask's test client, including valid and invalid forms, a URL priority distinct from the task form priority, filter preservation after task actions, unfiltered summaries, and 404 and 500 handling.
-- Run GitHub Actions on **pushes and pull requests**. Install pinned dependencies, including `tzdata`, and run the suite on Python 3.13. Establish CI and verify the named pytest check runs on a PR before making it required on protected `main`. Require reviewed pull requests and successful checks before merging feature work. Each of the three contributors uses a feature branch, focused commits, and peer-reviewed PRs. Record review and test evidence before merging.
-- Keep evidence of structured prompt engineering for the exercises. Record the task, context, constraints, and expected output of representative prompts. For generated output, record who reviewed it, what was accepted or corrected, and the tests or manual checks used to verify it.
-
-## 10. Deployment and documentation requirements
-
-- Use a local demo for the baseline. Render is optional. If hosting is selected, use a production server with debug mode off, configure safe access, and verify SQLite persistence across restarts and redeploys.
-- Update the README with the purpose, features, Python version, setup and database initialization, run and test commands, screenshots or a demo, deployment details if applicable, limitations, and each team member's contributions. Include links to prompt-engineering evidence, screenshots or demo, reviewed PRs and reviews, and CI results.
-- For handoff, verify the documented steps from a clean environment. The demo should show adding and editing a task, invalid-input feedback, overdue versus due today, completion, filtering, deletion, and both summaries. For a hosted deployment, also check the health endpoint and the documented persistence behavior.
-
-## 11. Remaining coordination
-
-- The team can confirm the default list order and the presentation of deletion confirmation during implementation. The required behavior is unchanged.
-- Choose where to store assessment evidence and verify the GitHub merge settings before feature PRs merge.
-- If the team chooses optional hosting, agree on access, form protection, persistent storage, and demo data before deployment.
+The application does not claim public-production readiness. In particular, it has no registration or recovery workflows, login rate limiting, operational monitoring, backup policy, or verified hosted persistent storage. A public deployment requires HTTPS, a production WSGI server with debug disabled, a strong private secret, Secure cookies, persistent storage, restricted demo access or replacement accounts, and a security review appropriate to the deployment.

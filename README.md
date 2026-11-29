@@ -1,142 +1,198 @@
 # DayPlan
 
-**Daily Task and Reminder Manager**  
-*Plan your day. Own your time.*
+**Plan your day. Own your time.**
 
-DayPlan helps you keep track of tasks and deadlines in one place. Use the dashboard to see what needs attention today, spot overdue work, and review your progress. DayPlan stores one task list in a local SQLite database.
+DayPlan is a server-rendered Flask application for managing personal daily tasks. It combines private demo accounts, task deadlines and priorities, practical filters, and live daily and weekly summaries in one small SQLite-backed project.
+
+## Status
+
+DayPlan is an implemented academic demonstration application. The default branch is `main`. It is suitable for local setup and demonstration; a public production deployment has not been verified.
 
 ## Features
 
-- Create, edit, complete, and permanently delete tasks. Deletion asks for confirmation.
-- Set Low, Medium, or High priority and an optional due date. Type a date or choose one using the calendar.
-- Filter the dashboard by status and priority. See pending tasks due today and distinguish them from overdue tasks.
-- View daily totals and a Monday–Sunday weekly report with completion rates. DayPlan uses Asia/Kolkata for calendar dates.
-- Correct invalid form entries without losing the other values you entered.
-
-DayPlan is a single-list application. It has no accounts, shared lists, or scheduled notifications. Its reminders appear as due-date and overdue indicators in the dashboard. JavaScript enables the calendar and delete confirmation, and dates can still be typed without it.
+- Login and logout for three seeded demonstration accounts.
+- Private, user-scoped task lists: one account cannot read or change another account's tasks.
+- Create, view, edit, complete, and permanently delete tasks.
+- Required titles, optional descriptions and due dates, and Low/Medium/High priorities.
+- Due-today and derived overdue indicators using the `Asia/Kolkata` project timezone.
+- Combined status and priority filters.
+- Daily and Monday–Sunday weekly summaries calculated from the signed-in user's tasks.
+- Responsive Jinja interface with a progressively enhanced calendar picker, confirmation dialog, profile menu, and accessible flash notifications.
 
 ## Technology stack
 
-Python 3.13, Flask, Jinja, SQLite, HTML, CSS, and vanilla JavaScript. Tests use pytest. GitHub Actions runs the test suite on Ubuntu with Python 3.13. See the [Python tests workflow](.github/workflows/python-tests.yml).
+| Area | Technology |
+|---|---|
+| Runtime | Python 3.13 |
+| Web application | Flask 3.1.3, Jinja templates |
+| Data | SQLite |
+| Front end | HTML, CSS, vanilla JavaScript |
+| Timezone data | `tzdata` |
+| Tests | pytest 9.2.0 |
+| Continuous integration | GitHub Actions on Ubuntu with Python 3.13 |
 
-## Local setup
+## Demo accounts
 
-You need Git, Python 3.13 with pip, and a browser. Use PowerShell on Windows or a POSIX shell on macOS/Linux. Run the commands from the repository root after cloning.
+Database initialization creates these accounts when they are missing:
 
-~~~sh
+| Username | Password |
+|---|---|
+| `christiv` | `12345678` |
+| `sanjay` | `12345678` |
+| `charu` | `12345678` |
+
+These are **demonstration accounts**. The password is public, account creation is unavailable, and each account has its own private task list. Passwords are stored as Werkzeug password hashes, not plaintext. Never use these credentials or seed data for a public deployment.
+
+## Prerequisites
+
+- Git
+- Python **3.13**
+- Windows PowerShell (the commands below are PowerShell-first)
+
+## Local installation and setup
+
+### 1. Clone the default branch
+
+```powershell
 git clone https://github.com/dayplan-development/dayplan.git
 cd dayplan
-~~~
+```
 
-### 1. Create and activate a virtual environment
+### 2. Create and activate a Python 3.13 virtual environment
 
-**Windows PowerShell**
-
-~~~powershell
+```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-~~~
-
-If the launcher cannot find Python 3.13, run `py -0p` and use the full path of the listed Python 3.13 executable to create the environment:
-
-~~~powershell
-& 'C:\path\to\python.exe' -m venv .venv
-~~~
-
-If PowerShell blocks activation, use `.\.venv\Scripts\python.exe` in place of `python` in the remaining commands.
-
-**macOS or Linux**
-
-~~~sh
-python3.13 -m venv .venv
-source .venv/bin/activate
-~~~
-
-### 2. Install dependencies
-
-~~~sh
 python -m pip install -r requirements.txt
-~~~
+```
 
-### 3. Configure the environment
+If `py -3.13` is unavailable, first list registered Python installations:
 
-Set `SECRET_KEY` before running any Flask command. Flask uses it to sign session cookies. Generate a local key in the terminal you will use to run the app, and set it again in each new terminal session. Keep the key out of source control.
+```powershell
+py -0p
+```
 
-**Windows PowerShell**
+Then create the environment with the full path printed for Python 3.13, for example:
 
-~~~powershell
-$env:SECRET_KEY = python -c "import secrets; print(secrets.token_hex(32))"
-~~~
+```powershell
+& 'C:\Path\To\Python313\python.exe' -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
 
-**macOS or Linux**
+### 3. Configure environment variables
 
-~~~sh
-export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-~~~
+`SECRET_KEY` is required whenever Flask creates the application. Generate a private development key for the current PowerShell session:
 
-`DATABASE_PATH` is optional. When it is unset, DayPlan uses `instance/dayplan.sqlite3`. To keep a separate local task list, set a different writable path before initializing and running the app:
+```powershell
+$env:SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+```
 
-- PowerShell: `$env:DATABASE_PATH = Join-Path $PWD.Path 'instance\dayplan-dev.sqlite3'`
-- macOS or Linux: `export DATABASE_PATH="$PWD/instance/dayplan-dev.sqlite3"`
+Do not commit this value. Set it again in each new terminal session, or configure it through your local environment-management approach.
 
-### 4. Initialize SQLite and start DayPlan
+The database defaults to `instance/dayplan.sqlite3`. To use a different local SQLite file, set `DATABASE_PATH` **before** initialization and use the same value when running the app:
 
-~~~sh
+```powershell
+$env:DATABASE_PATH = Join-Path $PWD 'instance\dayplan-dev.sqlite3'
+```
+
+For local HTTP development, the session-cookie Secure flag defaults to `false`. A deployment served over HTTPS must set `DAYPLAN_SESSION_COOKIE_SECURE=true`.
+
+### 4. Initialize or upgrade the database
+
+```powershell
 python -m flask --app app init-db
-python -m flask --app app run --debug
-~~~
+```
 
-Open the [dashboard](http://127.0.0.1:5000/) or [summaries](http://127.0.0.1:5000/summaries). The [health endpoint](http://127.0.0.1:5000/health) checks whether Flask responds. Press Ctrl+C to stop the server. Use the debug server only for local development. Running `init-db` again against the current schema preserves existing tasks.
+This command creates the configured SQLite directory and schema when needed, seeds missing demo accounts, and can be run repeatedly without resetting existing user password hashes or task records. If upgrading a legacy DayPlan database that predates user accounts, back it up first: initialization rebuilds the legacy `tasks` table inside a transaction and assigns retained legacy tasks to `christiv`.
 
-## Automated tests
+### 5. Run the application
 
-From the repository root, use the same virtual environment:
+```powershell
+python -m flask --app app run
+```
 
-~~~sh
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000). The public health response is available at [http://127.0.0.1:5000/health](http://127.0.0.1:5000/health).
+
+`flask run` is a development server. Do not use `python app.py` or Flask's development server as a public production server.
+
+## Run automated tests
+
+With the virtual environment active and dependencies installed:
+
+```powershell
 python -m pytest -q
-~~~
+```
 
-The tests use isolated SQLite databases. They cover validation, database operations, routes, and template rendering.
+The test fixtures use temporary SQLite databases rather than the configured local database. The repository workflow at [`.github/workflows/python-tests.yml`](.github/workflows/python-tests.yml) installs `requirements.txt` and runs `python -m pytest -q` on Python 3.13. The presence of the workflow does not by itself prove a particular remote run succeeded.
 
 ## Project structure
 
-| Path | Purpose |
-| --- | --- |
-| `app.py`, `config.py` | Flask entry point, environment configuration, and project timezone. |
-| `dayplan/` | Flask routes, task services, validation, date rules, reports, and SQLite access. |
-| `templates/` | Shared layout, dashboard, edit form, and summary pages. |
-| `static/css/` | Application styles. |
-| `static/js/` | Calendar, flash messages, and delete confirmation. |
-| `tests/` | Backend and Flask route tests. |
-| `docs/` | Project specification, architecture, API contract, database schema, and team workflow. |
-| `.github/workflows/` | GitHub Actions test workflow. |
+```text
+dayplan/
+├── app.py                         # Flask application entry point
+├── config.py                      # Environment-backed configuration
+├── dayplan/
+│   ├── __init__.py                # App factory, routes, sessions, CSRF checks
+│   ├── database.py                # SQLite schema, migration, SQL, transactions
+│   ├── models.py                  # Task and view data classes
+│   ├── task_service.py            # Task orchestration and report access
+│   ├── validators.py              # Form and filter validation
+│   ├── date_service.py            # Asia/Kolkata date rules
+│   └── analytics.py               # Daily and weekly calculations
+├── templates/                     # Jinja pages
+├── static/
+│   ├── css/style.css              # Shared styling
+│   ├── js/                        # Calendar, modal, menu, login, toast scripts
+│   └── favicon.svg
+├── tests/                         # pytest coverage
+├── docs/                          # Project documentation
+├── requirements.txt
+└── .github/workflows/python-tests.yml
+```
 
-## Screenshots
+## Architecture overview
 
-| View | Screenshot |
-| --- | --- |
-| Dashboard | Pending capture |
-| Edit Task | Pending capture |
-| Daily and Weekly Summaries | Pending capture |
+The browser submits ordinary HTML forms to a Flask application factory. Routes enforce authentication and CSRF checks, validate HTTP input, and call the service layer. The service layer applies task rules and delegates SQL and transactions to the database module. Jinja templates render server-provided data; JavaScript only enhances browser interactions and does not replace server-side validation or authorization.
 
-## Deployment readiness
+## Database overview
 
-Local setup is the supported demo. Render hosting is optional and has not been verified. DayPlan has no authentication or CSRF tokens for task-changing forms. Restrict access and review form protection before exposing a writable instance to the public. A Flask session secret signs cookies and does not restrict access to tasks.
+One SQLite database contains `users` and `tasks`. Each task has a mandatory `user_id` foreign key, and every task lookup or mutation is scoped to the signed-in user's ID. Calendar dates are stored as `YYYY-MM-DD`; audit timestamps are UTC text values. See [the database schema](docs/DATABASE_SCHEMA.md) for the exact tables, constraints, initialization, and legacy migration behavior.
 
-For a controlled Render trial, use a Python Web Service with its root set to the repository root. Render supports dashboard configuration, so a `render.yaml`, Dockerfile, and Procfile are optional. The Flask entry point is `app:app`. Templates and browser assets are bundled in `templates/` and `static/` and Flask serves them without a frontend build.
+## Security and privacy notes
 
-| Render setting | Value |
-| --- | --- |
-| Branch | `main` |
-| Python version | Set `PYTHON_VERSION=3.13.18`. |
-| Build command | `python -m pip install -r requirements.txt gunicorn==27.0.1` |
-| Start command | `python -m flask --app app init-db && exec gunicorn --workers 1 --bind "0.0.0.0:$PORT" app:app` |
-| Environment variables | Set a separate, stable, randomly generated `SECRET_KEY` using Render's secret settings. Set `FLASK_DEBUG=0` and `DATABASE_PATH=/var/data/dayplan.sqlite3`. |
-| Storage | Mount a paid persistent disk at `/var/data` and use one service instance. |
-| Health check path | `/health` checks Flask liveness. Open the dashboard separately to verify SQLite access. |
+- Password verification uses Werkzeug password hashes.
+- Flask sessions require a nonblank `SECRET_KEY`; session cookies are HttpOnly and SameSite=Lax. The Secure flag is configurable for HTTPS deployment.
+- Login, logout, and every task-changing form require a per-session CSRF token.
+- Routes scope tasks and reports to the authenticated user and return 404 for missing or non-owned task IDs.
+- The application sends `Cache-Control: no-store` on non-static, non-health responses.
 
-The production build adds Gunicorn on Render. The local requirements pin Flask, pytest, and tzdata. Run SQLite initialization at startup because Render mounts the persistent disk at runtime. Without the disk, tasks created on Render may be lost on restart or redeploy.
+These measures support the local academic demonstration. They are not a complete public-production security program: login rate limiting, registration, password reset, account recovery, security monitoring, and an operational backup policy are not implemented.
 
-After configuring the service, check `/health`, open the dashboard and summaries, and verify that the styles and scripts load. Create a test task, restart and redeploy the service, and confirm the same task remains. Keep the local demo if controlled access or data persistence cannot be verified.
+## Deployment requirements and limitations
 
-[Render Flask guide](https://render.com/docs/deploy-flask) · [Python version configuration](https://render.com/docs/python-version) · [Persistent disks](https://render.com/docs/disks) · [Health checks](https://render.com/docs/health-checks)
+No Render or other hosted deployment is verified by this repository. Before exposing DayPlan publicly, provide all of the following:
+
+- a production WSGI server with debug mode disabled;
+- a strong private `SECRET_KEY` and HTTPS with `DAYPLAN_SESSION_COOKIE_SECURE=true`;
+- a writable, persistent SQLite path whose behavior across restarts and redeploys has been tested, or an intentionally designed database replacement;
+- restricted or replaced demo credentials, rate limiting, and a security review appropriate to the audience;
+- backup, monitoring, and operational procedures.
+
+Some platform filesystems are ephemeral. Do not assume a hosted SQLite file persists unless the selected host documents and the team verifies persistent storage.
+
+## Scope and known limitations
+
+DayPlan intentionally does not include public registration, password reset, social login, task sharing, reopening completed tasks, recurring tasks, notifications, email reminders, external calendar synchronization, full-text search, or historical report navigation. Its reports are live calculations, not stored historical snapshots.
+
+## Documentation
+
+- [Project specification](docs/PROJECT_SPECIFICATION.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Database schema](docs/DATABASE_SCHEMA.md)
+- [API contract](docs/API_CONTRACT.md)
+- [Team workflow](docs/TEAM_WORKFLOW.md)
+
+---
+
+DayPlan is designed to keep the daily planning workflow understandable: sign in, manage only your own tasks, and review the work that is due or complete.

@@ -1,55 +1,83 @@
 # DayPlan database schema
 
-Daily Task and Reminder Manager · Approved Phase 2 schema, implementation updated for Phase 3.2H
+This document describes the SQLite schema implemented in `dayplan/database.py`. It is the source of truth for the database used by the final application, alongside the implementation itself.
 
-This schema follows the [project specification](PROJECT_SPECIFICATION.md) and [architecture](ARCHITECTURE.md). `dayplan/database.py` defines and initializes the SQLite schema and maps rows to records from `dayplan/models.py`. The example records are illustrative.
+## 1. Overview
 
-## 1. Database overview
+DayPlan stores users and their private tasks in one SQLite database file. The default file is `instance/dayplan.sqlite3`; `DATABASE_PATH` can select a different path. Each connection enables SQLite foreign-key enforcement before use.
 
-Use one SQLite file with one application table, `tasks`. Each row holds one task and the information needed to display, filter, complete, and summarize it. A nullable field can be left blank without changing the rest of the row.
+The application creates the schema through:
 
-DayPlan uses a single task table. Due dates and derived overdue labels provide in-app reminders. Daily and weekly reports are calculated from the current rows. User, account, reminder, priority, and summary tables are outside the baseline schema.
+```powershell
+python -m flask --app app init-db
+```
 
-## 2. Tasks table
+Because Flask creates the application for this command, a nonblank `SECRET_KEY` must already be configured. Initialization creates parent directories for the configured database path when necessary.
 
-| Column | SQLite type | Required and default | Meaning |
+```mermaid
+erDiagram
+    USERS ||--o{ TASKS : owns
+    USERS {
+        INTEGER id PK
+        TEXT username UK
+        TEXT password_hash
+    }
+    TASKS {
+        INTEGER id PK
+        INTEGER user_id FK
+        TEXT title
+        TEXT description
+        TEXT due_date
+        TEXT priority
+        TEXT status
+        TEXT completed_on
+        TEXT created_at
+        TEXT updated_at
+    }
+```
+
+## 2. `users` table
+
+| Column | SQLite type | Required / constraint | Meaning |
 |---|---|---|---|
-| `id` | `INTEGER` | Primary key. SQLite generates it. | Identifies one task when viewing, editing, completing, or deleting it. It stays the same throughout that task's lifetime. |
-| `title` | `TEXT` | Required. No default. | Short name, trimmed to 1–100 characters. Separate tasks can have the same title. |
-| `description` | `TEXT` | Optional. Defaults to `NULL`. | Extra details, with a maximum of 500 trimmed characters. Blank text is saved as `NULL`. |
-| `due_date` | `TEXT` | Optional. Defaults to `NULL`. | The calendar deadline in `YYYY-MM-DD`. Valid past dates are accepted. |
-| `priority` | `TEXT` | Required. Defaults to `Medium`. | Exactly `Low`, `Medium`, or `High`. The default applies when creating a task without a priority. |
-| `status` | `TEXT` | Required. Defaults to `Pending`. | Exactly `Pending` or `Completed`. The application controls this value. |
-| `completed_on` | `TEXT` | Conditionally required. Defaults to `NULL`. | The project-local calendar date on which the task was completed. Required for a Completed task and empty for a Pending task. Used for the “Completed today” count. |
-| `created_at` | `TEXT` | Required. SQLite supplies a UTC default if the column is omitted. | When the row was first saved. The value stays the same during edits and completion. |
-| `updated_at` | `TEXT` | Required. SQLite supplies a UTC default if the column is omitted. | When a saved field or status last changed. The database module sets it on a change. A read, identical edit, or repeated completion leaves it unchanged. |
+| `id` | `INTEGER` | Primary key | Stable user identifier used for ownership checks. |
+| `username` | `TEXT` | `NOT NULL`, `UNIQUE` | Login name. |
+| `password_hash` | `TEXT` | `NOT NULL` | Werkzeug-generated password hash used by server-side verification. |
 
-`NULL` means no value has been recorded. A primary key uniquely identifies a row. `AUTOINCREMENT` prevents SQLite from automatically assigning a previously used, committed ID to a new task, so an old edit link cannot target a different task after deletion. SQLite manages the internal sequence record. [SQLite ID allocation](https://www.sqlite.org/autoinc.html)
+Actual table definition:
 
-### Date and time conventions
+```sql
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL
+);
+```
 
-- **Calendar dates** (`due_date`, `completed_on`) use `YYYY-MM-DD` text, for example `2026-11-21`. They describe local calendar days without a time or offset. The date service supplies “today” in `Asia/Kolkata`, using `ZoneInfo` with the required `tzdata` dependency. A deadline is interpreted as the whole local day.
-- **Timestamps** (`created_at`, `updated_at`) use UTC text with second precision in `YYYY-MM-DDTHH:MM:SSZ` form, for example `2026-11-21T06:30:00Z`. The two values start equal on insertion. Changes within the same second may have the same timestamp. Use the project-local date for reports and the UTC timestamps for recordkeeping. [SQLite date and time functions](https://www.sqlite.org/lang_datefunc.html)
-- `insert_task()` calls `utc_now()` once and binds the same UTC value to both timestamp columns. The schema also keeps its `strftime` defaults for direct inserts that omit those columns.
-- Convert stored calendar dates to Python dates at the persistence boundary. For writes, validate and serialize the Python dates before binding SQL parameters. The date service supplies the completion day explicitly so it uses the same local date as the rest of the request.
+Initialization seeds missing usernames `christiv`, `sanjay`, and `charu` with hashes of the documented demonstration password. It does not insert duplicate users or replace an existing user's password hash when initialization runs again.
 
-### Completion, overdue labels, and reports
+## 3. `tasks` table
 
-Completing a Pending task sets `status` to `Completed` and sets `completed_on` in the same transaction. A later edit or repeated completion leaves the completion date unchanged. Reopening is outside the initial implementation.
+| Column | SQLite type | Required / default | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | Primary key, `AUTOINCREMENT` | Stable task identifier. |
+| `user_id` | `INTEGER` | `NOT NULL`, references `users(id)` | Mandatory task owner. |
+| `title` | `TEXT` | `NOT NULL` | Required task title. SQL checks trimmed length from 1 to 100. |
+| `description` | `TEXT` | Optional, default `NULL` | Optional task details. SQL permits `NULL` or length up to 500. The application normalizes blank input to `NULL`. |
+| `due_date` | `TEXT` | Optional, default `NULL` | Due calendar date in `YYYY-MM-DD` shape. |
+| `priority` | `TEXT` | `NOT NULL`, default `Medium` | One of `Low`, `Medium`, or `High`. |
+| `status` | `TEXT` | `NOT NULL`, default `Pending` | One of `Pending` or `Completed`. |
+| `completed_on` | `TEXT` | Optional, default `NULL` | Local calendar date set when the task is completed. |
+| `created_at` | `TEXT` | `NOT NULL`, UTC default | Creation timestamp. |
+| `updated_at` | `TEXT` | `NOT NULL`, UTC default | Timestamp of the last actual persisted change. |
 
-Overdue is calculated when reading tasks. A task is overdue only if it is Pending, has a due date, and that date is before today's local date. A task due today is in a separate category. Only Pending tasks appear in the actionable due-today list. The daily due total includes both statuses. Completed and undated tasks are never overdue.
-
-Analytics reads task records to produce the reports. Due dates drive the daily due counts and the weekly due-date group. Completion dates support the “Completed today” count. The weekly rate uses the current Monday–Sunday week and divides completed tasks due in it by all tasks due in it, then multiplies by 100. A week with no tasks due displays “No tasks due,” even when tasks exist outside it. Both reports use all retained rows, independently of dashboard filters. Changes and permanent deletions affect live summaries.
-
-## 3. Implemented SQL schema
-
-The following definition matches `dayplan/database.py`, with formatting adjusted for readability. SQLite defaults and constraints complement Python validation. [SQLite table definition and constraints](https://www.sqlite.org/lang_createtable.html)
+Actual table definition:
 
 ```sql
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL
-        CHECK (length(trim(title)) BETWEEN 1 AND 100),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 100),
     description TEXT DEFAULT NULL
         CHECK (description IS NULL OR length(description) BETWEEN 1 AND 500),
     due_date TEXT DEFAULT NULL
@@ -71,64 +99,74 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 ```
 
-### Indexes
+The implemented secondary index is:
 
-The primary key provides lookup by ID. There are no secondary indexes. The service reads the small task list and summarizes it in Python. Revisit an index on `due_date` if the database later performs frequent date-range queries and measurements show a need.
+```sql
+CREATE INDEX IF NOT EXISTS tasks_by_user ON tasks (user_id, id);
+```
 
-### Example task records
+There are no documented triggers, summary tables, reminder tables, or `ON DELETE` cascade clause in the implemented schema.
 
-These are illustrative rows for a report viewed on the local date `2026-11-21`.
+## 4. Relationship and ownership behavior
 
-| id | title | description | due_date | priority | status | completed_on | created_at | updated_at |
-|---|---|---|---|---|---|---|---|---|
-| 1 | Submit worksheet | Attach the final PDF | 2026-11-20 | High | Pending | `NULL` | 2026-11-18T10:00:00Z | 2026-11-18T10:00:00Z |
-| 2 | Review notes | `NULL` | 2026-11-21 | Medium | Pending | `NULL` | 2026-11-21T04:00:00Z | 2026-11-21T04:00:00Z |
-| 3 | Confirm meeting | Send agenda before calling | 2026-11-19 | Low | Completed | 2026-11-21 | 2026-11-17T08:00:00Z | 2026-11-21T05:30:00Z |
-| 4 | Read exercise brief | `NULL` | `NULL` | Low | Pending | `NULL` | 2026-11-21T05:00:00Z | 2026-11-21T05:00:00Z |
+One user can own zero or more tasks; every task must reference one existing user. SQLite foreign keys are enabled on application connections. The application includes `user_id` in every task lookup, list, update, completion, and delete query, so an authenticated account cannot access another account's task by changing an ID in the URL or form.
 
-Task 1 is overdue. Task 2 is due today. Task 3 counts as completed today and is excluded from overdue. Task 4 is undated and excluded from due-date counts.
+The browser never supplies the authoritative owner. Flask derives it from the authenticated session and passes it to the service/database layers.
 
-## 4. Initialization and connection lifecycle
+## 5. Date and timestamp conventions
 
-1. `flask --app app init-db` calls the database module with the resolved `DATABASE_PATH`. Set the development `SECRET_KEY` before running the command. The path defaults to the ignored `instance/dayplan.sqlite3`, and tests use isolated temporary files. The local demo is the baseline. An optional deployment uses a writable persistent path initialized at runtime.
-2. The command prepares the local directory as needed and creates the baseline table. Running it again against the same baseline preserves records. Run it before the first task request. Normal task requests expect an initialized schema. `CREATE TABLE IF NOT EXISTS` only initializes a missing table. A future schema change needs an explicit upgrade plan.
-3. `initialize_database()` closes its setup connection on success or failure. During app use, `get_db()` opens a connection on demand, stores it in Flask's context-local `g`, and reuses it until teardown closes it. `dayplan/database.py` owns SQL, transaction control, and row mapping. The task service coordinates operations and supplies validated values.
+- `due_date` and `completed_on` hold ISO calendar dates as text: `YYYY-MM-DD`.
+- The SQL checks validate the shape only. Python validation additionally rejects impossible dates such as `2026-02-30` and requires the canonical ISO representation.
+- The project timezone for deriving “today” and completion dates is `Asia/Kolkata`.
+- `created_at` and `updated_at` are UTC text timestamps in `YYYY-MM-DDTHH:MM:SSZ` form, with second precision.
+- The table declares SQLite `strftime` defaults for inserts that omit timestamps. Application inserts explicitly bind one UTC value to both timestamps. Actual edits and first completion operations bind a new UTC update timestamp; no-op edits and repeated completion do not change it.
 
-## 5. CRUD expectations
+Overdue is not stored. It is derived when reading a task: a task is overdue only when its status is Pending, it has a due date, and that date is before the current `Asia/Kolkata` date. Completed and undated tasks are never overdue.
 
-| Operation | Expected behavior |
+## 6. Initialization, migration, and repeatability
+
+`initialize_database(database_path)` performs setup in one transaction and closes its own setup connection in a `finally` block.
+
+1. It creates the `users` table if needed.
+2. It inserts only missing demonstration users.
+3. It creates the current `tasks` table if no table exists or the existing table already contains `user_id`.
+4. For a legacy task table without `user_id`, it renames the table, creates the current schema, copies every legacy task with the existing `id`, task fields, and timestamp values, assigns `christiv` as owner, removes the legacy table, and restores the recorded task sequence when present.
+5. It ensures `tasks_by_user` exists.
+
+Repeated initialization does not reset task rows or existing password hashes. The legacy migration is intended for the older single-user schema; it preserves legacy tasks rather than deleting or recreating the database file. Back up an existing database before any upgrade.
+
+## 7. Connection and transaction behavior
+
+- `get_connection()` creates a SQLite connection, enables foreign keys, and configures `sqlite3.Row` row access.
+- Flask lazily caches one connection in the request/application context and closes it at teardown.
+- Database writes use `BEGIN IMMEDIATE`. A successful operation commits; an exception rolls back the active transaction.
+- Task insertion, update, completion, and deletion are owner-scoped. The service layer validates fields before writes and translates absent owned rows into its missing-task behavior.
+- SQLite constraints complement, but do not replace, Python validation and HTTP error handling.
+
+## 8. CRUD effects
+
+| Operation | Persisted effect |
 |---|---|
-| Create | Validate form values and insert one Pending task. SQLite assigns the ID. The application supplies the same initial UTC value for both timestamps and applies Medium when the create priority is omitted. Return the saved record after commit. |
-| Read | Fetch by ID or list records in ascending ID order. Translate rows to task models. The service raises `TaskNotFound` for a missing task requested by ID. Task filtering and reports use the approved service and date rules. |
-| Update | Change only the editable fields. Keep `id`, `created_at`, `status`, and `completed_on`. Compare normalized editable values with stored values within the operation. Identical values mean no write and no timestamp change. For an actual edit, set `updated_at` in the same SQL statement as the field changes. |
-| Complete | Update only a matching Pending row, setting status, completion date, and `updated_at` together. Distinguish an already-completed task from an unknown ID. A repeat completion preserves the saved dates. |
-| Delete | Delete the row for the requested ID after confirmation. Report a missing ID explicitly. Permanent deletion removes the task from live summaries. |
+| Create | Inserts an owned Pending task with `completed_on = NULL`. The application supplies validated values and initial UTC timestamps. |
+| Read/list | Reads only rows for the supplied owner ID, ordered by task ID. |
+| Update | Changes editable values only. It retains owner, ID, status, completion date, and creation timestamp. Identical normalized values cause no write. |
+| Complete | Changes an owned Pending row to Completed, stores the supplied project-local completion date, and updates `updated_at`. A repeated completion leaves stored values unchanged. |
+| Delete | Permanently removes only the owned row. There is no soft-delete column. |
 
-## 6. Validation, integrity, and error handling
+## 9. Example rows
 
-- Python validation trims text, rejects empty titles, enforces the length limits, converts blank optional fields to `NULL`, and checks priority values. The completion route passes the project-local date through the service. The database writes the completion date with the status change and updates `updated_at` only when the stored task changes.
-- The SQL date checks enforce the shape of a date string. Python validation checks that it represents a real date and that its canonical `YYYY-MM-DD` representation matches the accepted input. For example, `2026-02-30` has the right shape and fails calendar validation.
-- Writes use bound SQL parameters and a short `BEGIN IMMEDIATE` transaction. The database commits before returning success and rolls back an open transaction if the operation or commit fails. Flask teardown closes the request connection.
-- Return user-correctable validation errors to the route for field feedback. Report a missing row separately so Flask can return 404. For unexpected constraint, connection, or write failures, preserve stored data where the transaction permits, log useful technical context on the server, and let Flask return its generic 500 response. Keep SQL, file paths, and tracebacks out of the response.
+The following values are illustrative only; they are not seeded tasks.
 
-## 7. Database and persistence acceptance tests
+| users.id | users.username | tasks.id | tasks.user_id | title | due_date | priority | status | completed_on |
+|---:|---|---:|---:|---|---|---|---|---|
+| 1 | christiv | 7 | 1 | Submit worksheet | 2026-11-20 | High | Pending | `NULL` |
+| 2 | sanjay | 8 | 2 | Review notes | 2026-11-21 | Medium | Completed | 2026-11-21 |
 
-The acceptance cases below guide coverage in `tests/test_tasks.py` and `tests/test_routes.py`. Existing tests use temporary SQLite files and cover initialization, persistence, schema defaults and date constraints, mutations, rollback, and summaries.
+For a project-local date of `2026-11-21`, task 7 is overdue. Task 8 is not overdue because it is Completed; it can contribute both to the daily due total and to completed-today when its due date and completion date match that local day.
 
-| Test | Expected result |
-|---|---|
-| Fresh and repeated initialization | First setup creates the table. A second run preserves an inserted task. |
-| Create using defaults and reconnect | An insert with a valid title generates an ID, uses Pending and Medium, leaves optional fields `NULL`, and sets both timestamps. The row survives closing and reopening the connection. |
-| Required and allowed values | SQLite rejects a null or space-only title, an out-of-range title length, an unknown priority or status, and a duplicate explicit ID. |
-| Dates and text at the write boundary | Valid leap dates round-trip. Wrong date formats and impossible dates fail validation and are never saved. A quoted title round-trips as ordinary text. |
-| Edit an existing task | Editable values change on the same ID. The creation timestamp and completion state stay fixed. With a known earlier timestamp, verify that an actual edit refreshes `updated_at`. Repeat an identical normalized edit and verify no saved value changes. |
-| Complete and repeat | The first completion sets both status and completion day. The second completion preserves `completed_on` and `updated_at`. The database rejects a Pending row with a completion date or a Completed row without one. |
-| Delete and missing ID | The chosen task disappears and other tasks remain. Read, edit, complete, or delete using an unknown ID produces the agreed missing-record outcome. A later insert does not reuse the deleted task's ID under this key policy. |
-| Rollback after a partial write | Force a failure after an initial write within the same transaction. Reopen the database and verify that neither the partial write nor an unintended change was saved. |
-| Date and report integration | With a fixed local date, read the example records back. Confirm that the date service marks only task 1 overdue and the daily summary counts task 3 as completed today. Add a Completed task due today and verify its contribution to the due total and exclusion from the actionable list. Test weekly boundaries, the completion-rate formula, and a week with no due tasks and records outside it. |
+## 10. Operational notes
 
-## 8. Backend handoff
-
-- Review the row mapping, generated ID policy, and transaction tests with the Team Lead. Use the `init-db` command and configure an isolated path in test fixtures.
-- Start with only the primary key for lookup. Revisit indexes when measured queries justify them.
-- If optional hosting is selected, verify persistence for the configured SQLite path.
+- The default database path is suitable for local development. A host must provide a writable persistent location before SQLite can be relied on across restarts or redeploys.
+- The schema has no stored summary totals. Daily and weekly reports are derived from the authenticated user's current tasks.
+- The schema does not store a calculated overdue status. This avoids stale state as the project-local date changes.
+- Do not manually edit password hashes or task ownership in a running deployment. Use a backup before testing an upgrade against an existing database.
