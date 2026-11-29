@@ -6,6 +6,7 @@ from pathlib import Path
 class DevelopmentConfig:
     TESTING = False
     TIMEZONE = "Asia/Kolkata"
+    DATABASE_URL = None
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     SESSION_COOKIE_SECURE = None
@@ -49,3 +50,19 @@ def resolve_database_path(configured_path, instance_path):
         raise RuntimeError("DATABASE_PATH must be a non-blank file path.")
 
     return str(Path(database_path))
+
+
+def resolve_database_url(configured_url):
+    database_url = configured_url
+    if database_url is None:
+        database_url = environ.get("DATABASE_URL")
+    if database_url is None:
+        return None
+    if not isinstance(database_url, str) or not database_url.strip():
+        raise RuntimeError("DATABASE_URL must be a non-blank PostgreSQL connection URL.")
+    database_url = database_url.strip()
+    if not database_url.startswith(("postgresql://", "postgres://")):
+        raise RuntimeError("DATABASE_URL must use a postgresql:// or postgres:// URL.")
+    if database_url.startswith("postgres://"):
+        database_url = "postgresql://" + database_url.removeprefix("postgres://")
+    return database_url

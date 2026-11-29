@@ -172,6 +172,19 @@ def test_initialize_database_preserves_saved_tasks_when_reopened(tmp_path):
         assert task_service.get_task(connection, task.id, user_id=1) == task
 
 
+def test_create_user_hashes_password_and_never_replaces_an_existing_user(db):
+    created = database.create_user(db, "production-user", "a-strong-production-password")
+
+    assert created["username"] == "production-user"
+    assert created["password_hash"] != "a-strong-production-password"
+
+    with pytest.raises(database.UserAlreadyExists):
+        database.create_user(db, "production-user", "another-strong-password")
+
+    with pytest.raises(ValueError, match="at least 12"):
+        database.create_user(db, "short-password", "too-short")
+
+
 def test_get_connection_configures_rows_and_close_connection_closes_it(tmp_path):
     database_path = tmp_path / "tasks.sqlite3"
     database.initialize_database(database_path)

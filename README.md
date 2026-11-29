@@ -2,7 +2,7 @@
 
 **Plan your day. Own your time.**
 
-DayPlan is a server-rendered task management application built with Flask and SQLite. It helps users organize their daily work through personal task lists, deadlines, priorities, practical filters, and daily and weekly summaries.
+DayPlan is a server-rendered Flask task-management application. Local development uses SQLite; production can use PostgreSQL through `DATABASE_URL`. It helps users organize their daily work through personal task lists, deadlines, priorities, practical filters, and daily and weekly summaries.
 
 Designed as an academic software project, DayPlan combines a clean, responsive interface with secure account-scoped task management and straightforward local deployment.
 
@@ -29,7 +29,7 @@ Designed as an academic software project, DayPlan combines a clean, responsive i
 | Programming language | Python 3.13 |
 | Backend framework | Flask 3.1.3 |
 | Template engine | Jinja |
-| Database | SQLite |
+| Database | SQLite locally; PostgreSQL through `DATABASE_URL` in production |
 | Frontend | HTML5, CSS3, JavaScript |
 | Timezone support | tzdata |
 | Testing | pytest 9.2.0 |
@@ -124,7 +124,7 @@ Do not commit this value to GitHub. Generate or configure a private key whenever
 
 **Database configuration**
 
-By default, DayPlan stores its SQLite database at:
+By default, DayPlan stores its local SQLite database at:
 
 ```text
 instance/dayplan.sqlite3
@@ -137,6 +137,23 @@ $env:DATABASE_PATH = Join-Path $PWD 'instance\dayplan-dev.sqlite3'
 ```
 
 Use the same database path when running the application.
+
+**PostgreSQL production configuration**
+
+Set `DATABASE_URL` to a Neon PostgreSQL connection URL. When it is set, it takes precedence over `DATABASE_PATH`:
+
+```text
+DATABASE_URL=postgresql://…
+```
+
+Do not place a real connection string in source control. PostgreSQL initialization deliberately does **not** seed the public demonstration accounts. Initialize the production schema, then provision the first user interactively without placing a password in a command, shell history, or configuration file:
+
+```powershell
+python -m flask --app app init-db
+python -m flask --app app create-user
+```
+
+`create-user` prompts for a username and a confirmed password; it will not replace an existing user. Choose a strong production password. If an existing PostgreSQL `tasks` table lacks `user_id`, initialization stops and rolls back rather than guessing task ownership. Use an explicit, reviewed data migration for that situation.
 
 For local HTTP development, the session-cookie Secure flag defaults to `false`. For an HTTPS deployment, configure:
 
@@ -152,14 +169,14 @@ Run:
 python -m flask --app app init-db
 ```
 
-This command:
+For a local SQLite database, this command:
 
 - Creates the configured SQLite directory and database schema when needed.
 - Seeds missing demonstration accounts.
 - Preserves existing account password hashes and task records when initialization is repeated.
 - Supports upgrading legacy databases that predate user accounts.
 
-**Important:** If upgrading an existing legacy database, back it up before initialization. The legacy migration rebuilds the `tasks` table within a transaction and assigns retained legacy tasks to `christiv`.
+**Important:** If upgrading an existing legacy SQLite database, back it up before initialization. The legacy migration rebuilds the `tasks` table within a transaction and assigns retained legacy tasks to `christiv`. PostgreSQL initialization never makes that ownership assumption and stops if a legacy table needs a reviewed migration.
 
 ### 5. Run the application
 
@@ -247,7 +264,7 @@ dayplan/
 | `app.py` | Flask application entry point |
 | `config.py` | Environment-backed application configuration |
 | `dayplan/__init__.py` | Application factory, routes, sessions, and CSRF checks |
-| `dayplan/database.py` | SQLite schema, migrations, queries, and transactions |
+| `dayplan/database.py` | SQLite/PostgreSQL connections, schema initialization, migrations, queries, and transactions |
 | `dayplan/models.py` | Task and view data classes |
 | `dayplan/task_service.py` | Task operations and report access |
 | `dayplan/validators.py` | Form and filter validation |
@@ -266,7 +283,7 @@ DayPlan follows a modular, server-rendered Flask architecture.
 
 The browser submits standard HTML forms to the Flask application. Routes handle authentication, CSRF verification, input validation, and request processing.
 
-The service layer handles task-related operations and business rules, while the database module manages SQLite queries, schema initialization, migrations, and transactions.
+The service layer handles task-related operations and business rules, while the database module manages SQL queries, schema initialization, safe migrations, and transactions for SQLite or PostgreSQL.
 
 Jinja templates render application data on the server. Vanilla JavaScript enhances browser interactions without replacing server-side validation or authorization.
 
@@ -299,7 +316,7 @@ Rendered Response
 
 ## Database overview
 
-DayPlan uses SQLite as its relational database.
+DayPlan uses SQLite for local development and can use PostgreSQL through `DATABASE_URL` for production hosting.
 
 The database contains two primary tables:
 
@@ -344,13 +361,13 @@ Before exposing the application publicly, the following requirements must be add
 1. Use a production WSGI server with Flask debug mode disabled.
 2. Configure a strong, private `SECRET_KEY` through the hosting platform's secret-management settings.
 3. Enable HTTPS and set `DAYPLAN_SESSION_COOKIE_SECURE=true`.
-4. Configure `DATABASE_PATH` to use writable, persistent storage.
+4. Configure a Neon PostgreSQL `DATABASE_URL` for production. Keep SQLite only on storage whose persistence has been verified.
 5. Verify that database records survive application restarts and redeployments.
 6. Replace or restrict the publicly documented demonstration credentials.
 7. Implement login rate limiting and perform an appropriate security review.
 8. Establish database backup, monitoring, and operational procedures.
 
-Some hosting platforms use ephemeral filesystems. A hosted SQLite database must not be assumed to persist unless the selected platform supports persistent storage and the configuration has been verified.
+Some hosting platforms use ephemeral filesystems. A hosted SQLite database must not be assumed to persist unless the selected platform supports persistent storage and the configuration has been verified. The included `render.yaml` pins Python 3.13.18, uses Gunicorn and `/health`, and deliberately contains no secrets. Set `DATABASE_URL`, `SECRET_KEY`, and `DAYPLAN_SESSION_COOKIE_SECURE=true` in Render's secret environment settings. After the first deploy, use Render Shell to run `python -m flask --app app init-db`, followed by `python -m flask --app app create-user`. This deliberate manual provisioning step works on plans where Render does not support pre-deploy commands.
 
 ---
 
